@@ -13,6 +13,10 @@ function info(req, res) {
         'PUT /api/songs/:id',
         'PATCH /api/songs/:id',
         'DELETE /api/songs/:id',
+        'GET /api/songs/:id/comments',
+        'POST /api/songs/:id/comments',
+        'DELETE /api/songs/:id/comments/:commentId',
+        'GET /api/songs/:id/details',
       ],
     },
   });

@@ -5,6 +5,7 @@ const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
 const infoRoutes = require('./routes/info.routes');
 const songsRoutes = require('./routes/songs.routes');
+const commentsRoutes = require('./routes/comments.routes');
 
 const app = express();
 
@@ -13,6 +14,7 @@ app.use(logger);
 app.use(express.json());
 
 app.use(infoRoutes);
+app.use('/api/songs/:id/comments', commentsRoutes);
 app.use('/api/songs', songsRoutes);
 
 app.use(notFound);

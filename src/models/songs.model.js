@@ -1,9 +1,12 @@
-const fs = require('fs/promises');
-const path = require('path');
-const crypto = require('crypto');
+const pool = require('../db');
+const { isUuid } = require('../uuid');
 
-const FILE = path.join(__dirname, '..', '..', 'data', 'songs.json');
 const FIELDS = ['title', 'artist', 'genre', 'durationSec'];
+const MAX_INTEGER = 2147483647; // largest value of the PostgreSQL INTEGER type
+
+// Maps snake_case columns to the camelCase names of the API
+const COLUMNS = `id, title, artist, genre, duration_sec AS "durationSec",
+  created_at AS "createdAt", updated_at AS "updatedAt"`;
 
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
 
@@ -11,25 +14,9 @@ const rules = {
   title: (v) => isNonEmptyString(v) || 'title must be a non-empty string',
   artist: (v) => isNonEmptyString(v) || 'artist must be a non-empty string',
   genre: (v) => isNonEmptyString(v) || 'genre must be a non-empty string',
-  durationSec: (v) => (Number.isInteger(v) && v > 0) || 'durationSec must be a positive integer',
+  durationSec: (v) =>
+    (Number.isInteger(v) && v > 0 && v <= MAX_INTEGER) || 'durationSec must be a positive integer',
 };
-
-async function writeAll(items) {
-  await fs.mkdir(path.dirname(FILE), { recursive: true });
-  await fs.writeFile(FILE, JSON.stringify(items, null, 2));
-}
-
-async function readAll() {
-  try {
-    return JSON.parse(await fs.readFile(FILE, 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') {
-      await writeAll([]);
-      return [];
-    }
-    throw err;
-  }
-}
 
 function validate(body, partial = false) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
@@ -51,51 +38,54 @@ function validate(body, partial = false) {
 }
 
 async function findAll(artist) {
-  const items = await readAll();
-  if (typeof artist !== 'string') return items;
-  return items.filter((song) => song.artist.toLowerCase() === artist.toLowerCase());
+  const filter = typeof artist === 'string' ? artist : null;
+  const { rows } = await pool.query(
+    `SELECT ${COLUMNS} FROM songs
+     WHERE $1::text IS NULL OR lower(artist) = lower($1::text)
+     ORDER BY created_at, id`,
+    [filter],
+  );
+  return rows;
 }
 
 async function findById(id) {
-  const items = await readAll();
-  return items.find((song) => song.id === id) || null;
+  if (!isUuid(id)) return null;
+  const { rows } = await pool.query(`SELECT ${COLUMNS} FROM songs WHERE id = $1`, [id]);
+  return rows[0] || null;
 }
 
-async function create(data) {
-  const now = new Date().toISOString();
-  const song = { id: crypto.randomUUID(), ...data, createdAt: now, updatedAt: now };
-  const items = await readAll();
-  items.push(song);
-  await writeAll(items);
-  return song;
+async function create({ title, artist, genre, durationSec }) {
+  const { rows } = await pool.query(
+    `INSERT INTO songs (title, artist, genre, duration_sec)
+     VALUES ($1, $2, $3, $4)
+     RETURNING ${COLUMNS}`,
+    [title, artist, genre, durationSec],
+  );
+  return rows[0];
 }
 
-async function replace(id, data) {
-  const items = await readAll();
-  const index = items.findIndex((song) => song.id === id);
-  if (index === -1) return null;
-  const old = items[index];
-  items[index] = { id: old.id, ...data, createdAt: old.createdAt, updatedAt: new Date().toISOString() };
-  await writeAll(items);
-  return items[index];
-}
-
-async function update(id, data) {
-  const items = await readAll();
-  const index = items.findIndex((song) => song.id === id);
-  if (index === -1) return null;
-  items[index] = { ...items[index], ...data, updatedAt: new Date().toISOString() };
-  await writeAll(items);
-  return items[index];
+// A field that is missing (PATCH) is sent as NULL, so COALESCE keeps the old value.
+// PUT uses the same query: validation guarantees that all fields are present.
+async function update(id, { title, artist, genre, durationSec }) {
+  if (!isUuid(id)) return null;
+  const { rows } = await pool.query(
+    `UPDATE songs
+     SET title = COALESCE($2, title),
+         artist = COALESCE($3, artist),
+         genre = COALESCE($4, genre),
+         duration_sec = COALESCE($5, duration_sec),
+         updated_at = now()
+     WHERE id = $1
+     RETURNING ${COLUMNS}`,
+    [id, title ?? null, artist ?? null, genre ?? null, durationSec ?? null],
+  );
+  return rows[0] || null;
 }
 
 async function remove(id) {
-  const items = await readAll();
-  const index = items.findIndex((song) => song.id === id);
-  if (index === -1) return false;
-  items.splice(index, 1);
-  await writeAll(items);
-  return true;
+  if (!isUuid(id)) return false;
+  const { rowCount } = await pool.query('DELETE FROM songs WHERE id = $1', [id]);
+  return rowCount > 0;
 }
 
-module.exports = { validate, findAll, findById, create, replace, update, remove };
+module.exports = { validate, findAll, findById, create, replace: update, update, remove };

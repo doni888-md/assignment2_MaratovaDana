@@ -14,12 +14,16 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
+  "engines": {
+    "node": ">=22"
+  },
   "type": "commonjs",
   "bugs": {
     "url": "https://github.com/doni888-md/assignment2_MaratovaDana/issues"
   },
   "homepage": "https://github.com/doni888-md/assignment2_MaratovaDana#readme",
   "dependencies": {
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "pg": "^8.16.0"
   }
 }
